@@ -1,0 +1,180 @@
+---
+title: "W#08: Fitting the Linear Model"
+author: Jan Lorenz
+format: 
+  revealjs: 
+    toc: true
+    toc-depth: 1
+    smaller: true
+    slide-number: true
+    code-fold: true
+    chalkboard: 
+      buttons: true
+    preview-links: true
+    logo: img/ConstructorUniversity.png
+    footer: "MDSSB-DSCO-02: Data Science Concepts"
+bibliography: "/home/janlo/Documents/literature/litlorenz_zot.bib"
+---
+
+## Preliminaries
+
+```{r}
+#| echo: true
+#| code-fold: false
+library(tidyverse)
+library(palmerpenguins)
+library(tidymodels)
+library(openintro)
+library(patchwork) # For pasting ggplots together
+```
+
+
+# Fitting the Linear Model
+
+Today: The linear model. 
+
+## In R: `tidymodels`
+
+![](https://datasciencebox.org/course-materials/_slides/u4-d02-fitting-interpreting-models/img/tidymodels.png)
+
+:::{.aside}
+From <https://datasciencebox.org>
+:::
+
+## Our goal
+
+Predict flipper length from body mass
+
+average `flipper_length_mm` $= \beta_0 + \beta_1\cdot$ `body_mass_g`
+
+
+## Step 1: Specify model
+
+```{r}
+#| echo: true
+#| code-fold: false
+library(tidymodels)
+linear_reg()
+```
+
+## Step 2: Set the model fitting *engine*
+
+```{r}
+#| echo: true
+#| code-fold: false
+linear_reg() |>
+  set_engine("lm")
+```
+
+## Step 3: Fit model and estimate parameters {.smaller}
+
+Only now, the data and the variable selection comes in. 
+
+Use of **formula syntax**
+
+```{r}
+#| echo: true
+#| code-fold: false
+linear_reg() |>
+  set_engine("lm") |>
+  fit(flipper_length_mm ~ body_mass_g, data = penguins)
+```
+
+[`parsnip`](http://parsnip.tidymodels.org) is a package in `tidymodels` which provides a tidy, unified interface to model outputs. It can be used for a range of models. 
+
+:::{.aside}
+Note: The fit command does not follow the tidyverse principle *The data frame comes first!*. Instead, the formula comes first. This is because it comes from existing traditions of a much older established ways of modeling in base R. 
+:::
+
+## What does the output say? {.smaller}
+
+```{r}
+#| echo: true
+#| code-fold: false
+linear_reg() |>
+  set_engine("lm") |>
+  fit(flipper_length_mm ~ body_mass_g, data = penguins)
+```
+
+. . .
+
+average `flipper_length_mm` $= 136.72956 + 0.01528\cdot$ `body_mass_g`
+
+. . .
+
+**Interpretation:**   
+The penguins have a flipper length of 138 mm plus 0.01528 mm for each gram of body mass (that is 15.28 mm per kg).
+Penguins with zero mass have a flipper length of 138 mm. However, this is not in the range where the model was fitted.
+
+## Show output in *tidy* form
+
+```{r}
+#| echo: true
+#| code-fold: false
+linear_reg() |>
+  set_engine("lm") |>
+  fit(flipper_length_mm ~ body_mass_g, data = penguins) |>
+  tidy()
+```
+
+## Parameter estimation {.smaller background-color="aquamarine"}
+
+Notation from statistics: $\beta$'s for the population parameters and $\hat\beta$'s for the parameters estimated from the sample statistics. 
+
+$$\hat y = \beta_0 + \beta_1 x$$
+The $\hat{\ }$ in $\hat y$ stands for *predicted value* of $y$.  
+We can not know the population parameters $\beta_0$ and $\beta_1$. 
+ 
+. . .
+
+Instead, we estimate $\hat\beta_0$ and $\hat\beta_1$ in the model fitting process.
+
+$$\hat y = \hat\beta_0 + \hat\beta_1 x$$
+
+:::{style="background-color:khaki;padding:10px;"}
+A typical follow-up data analysis question is what the fitted values $\hat\beta_0$ and $\hat\beta_1$ tell us about the (unknown) population-wide values $\beta_0$ and $\beta_1$? 
+
+This is the typical [**inferential question**]{.text-red}.
+::: 
+
+
+
+## `parsnip` model objects {.smaller}
+
+```{r}
+#| echo: true
+#| code-fold: false
+pengmod <- linear_reg() |>
+  set_engine("lm") |>
+  fit(flipper_length_mm ~ body_mass_g, data = penguins)
+
+class(pengmod) # attributes
+typeof(pengmod)
+names(pengmod)
+```
+
+. . . 
+
+Most interesting for us for now is the entry `$fit`
+
+```{r}
+#| echo: true
+#| code-fold: false
+pengmod$fit
+```
+
+. . . 
+
+Notice: `parsnip model object` is missing compared to output of `pengmod`.
+
+## `$fit` is the object created by `lm` {.smaller .scrollable}
+
+```{r}
+#| echo: true
+#| code-fold: false
+names(pengmod$fit)
+pengmod$fit$call
+pengmod$fit$coefficients
+pengmod$fit$fitted.values
+pengmod$fit$residuals
+```

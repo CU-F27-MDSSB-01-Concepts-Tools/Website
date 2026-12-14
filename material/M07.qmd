@@ -1,0 +1,68 @@
+---
+week: "07"
+title: "W#07"
+format: html
+---
+
+## Models in Science, Linear Model, Social Science Input {.unnumbered}
+
+Reconsider the Lecture Material, consider the Additional Readings and Material, and check the Achievements for yourself. Work on the Homework Projects reach out for help if you get stuck.
+
+## Lecture Material
+
+Slides: [Direct Link](../lectures/W{{< meta week >}}.qmd)
+
+```{=html}
+<iframe src="https://{{< var org.name >}}.github.io/Website/lectures/W{{< meta week >}}.html" frameborder="0" width="800" height="550" style="border:1px solid black;" allowfullscreen="true" mozallowfullscreen="true" webkitallowfullscreen="true"></iframe>
+```
+
+Input Social Scientists: [**Georgi Dragolov**](https://constructor.university/faculty-member/georgi-dragolov)  
+Large-scale Social Surveys, Representative Samples
+
+
+::: {.pdf-iframe-no-autoscrolling tabindex="0"}
+{{< pdf ../lectures/W07_Dragolov.pdf width=100% height=550 >}}
+:::
+
+Input Social Scientists: [**Klaus Boehnke**](https://constructor.university/faculty-member/klaus-boehnke)  
+Latent Variables, Factor Analysis
+
+::: {.pdf-iframe-no-autoscrolling tabindex="0"}
+{{< pdf ../lectures/W07_Boehnke.pdf width=100% height=550 >}}
+:::
+
+Find the live recording in the [Course's Team's Recording Folder]({{< var teams.concepts.recording_folder_link >}}). 
+
+## Additional Readings and Material  
+
+Read the following sections in [Introduction to Modern Statistics](https://openintro-ims.netlify.app/):
+
+- [Ch 7: Linear regression with a single predictor](https://openintro-ims.netlify.app/model-slr)
+
+
+## Achievements
+
+You
+
+- [ ] can explain the general idea of the relation of a model and the real world 
+- [ ] can distinguish different purposes of models
+- [ ] have an idea what "All models are wrong, but some are useful" means
+- [ ] can relate different terminolgy under the general idea of *Models to learn from data*
+- [ ] know how a line is modeled mathematically and what intercept and slope are
+- [ ] can explain Simpson's paradox
+- [ ] can explain different sampling strategies for surveys
+- [ ] know what a latent variable is
+
+
+## Homework Projects Progress Guides
+
+Find the Repositories of your Homework Projects in the Course's GitHub-Organization's [{{< var org.name >}} > Repositories](https://github.com/orgs/{{< var org.name >}}/repositories).
+
+Project's INSTRUCTIONS you should have completed:   
+
+**Project_NYCFlights**: 1., 2., 3., 4. 5., 6., 7.    
+**Project_COVID19**: 1.1, 1.2, 1.3, 1.4, 1.5, 2.1, 2.2 
+
+::: {.callout-note}
+Don't panic, if you fell behind, just do it later. Find your own learning path. Better step by step than randomly skipping things. It is about learning not just completing!
+:::

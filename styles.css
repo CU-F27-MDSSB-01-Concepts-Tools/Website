@@ -1,0 +1,19 @@
+/* css styles */
+.red {
+  color: darkred;
+}
+.green {
+  color: darkgreen;
+}/* css styles */
+.tex-red {
+  color: darkred;
+}
+.text-green {
+  color: darkgreen;
+}
+
+
+/* For iframes with pdfs */
+.pdf-iframe-no-autoscrolling { outline: none; }
+.pdf-iframe-no-autoscrolling iframe { pointer-events: none; }
+.pdf-iframe-no-autoscrolling:focus-within iframe { pointer-events: auto; }

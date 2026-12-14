@@ -1,0 +1,1542 @@
+---
+title: "W#12: Uncertainty, Bias and Variance, Hypothesis Tests, *Forrest Wisdom*"
+author: Jan Lorenz
+format: 
+  revealjs: 
+    smaller: true
+    toc: true
+    toc-depth: 1
+    slide-number: true
+    chalkboard: 
+      buttons: true
+    preview-links: true
+    css: slidestyles.css
+    logo: img/ConstructorUniversity.png
+    footer: "MDSSB-DSCO-02: Data Science Concepts"
+cache: true
+css: ../styles.css
+---
+
+## Preliminary
+```{r}
+#| echo: true
+library(tidyverse)
+library(readxl)
+library(tidymodels)
+library(patchwork)
+library(rpart)
+library(ranger)
+library(vip)
+library(palmerpenguins)
+library(openintro)
+```
+<!-- After fitting:
+- XAI: Explainable AI ("right to explanation"): Variable Importance, Evaluation
+- Postprocessing: 
+  Threshold Adjustment, Business Rule Enforcement: Applying hard constraints or filters to raw predictions (e.g., setting a minimum confidence score, rounding decimal values, or formatting dates/fields to a specific standard), Bias and Fairness Mitigation: Modifying output decisions or group-specific thresholds after scoring to reduce discriminatory outcomes across protected demographic groups.
+  - Diversity and Deduplication (Search/Recommendation): Filtering or re-ranking top-scoring items so a single user feed or search results page isn't dominated by identical or overly similar content.
+  - Model Pruning and Rule Filtering: Cleaning up symbolic models like decision trees or rule sets by removing redundant or noisy branches after induction.
+  - Ensemble Aggregation: Combining or weighting predictions coming from multiple distinct models or time
+Make a model better
+- Tuning
+- Better Data Collection
+- Feature Engineering
+- Postprocessing
+- What does "Model" mean-->
+
+
+
+# Model Specification
+
+- What do we mean by "model"? 
+- How to be specific.
+
+
+## "Model" in Statistical Learning {.smaller}
+
+We already had the difference between *variable-based* and *agent-based* models. 
+
+But even in the variable-based model setting of **statistical learning**, the term *model* can be more or less abstract: 
+
+::: {.incremental}
+1. Very general: $Y = f(X_1, \dots, X_m) + \varepsilon$ where $Y$ is the response variable and $X_i$ are features which we put in our **model**: the abstract and unknown function $f$.   
+$\varepsilon$ is the *error* which we can never explain and usually do not know. 
+2. More specific: The **model** $f$ could already be of a specific type, like *logistic regression*, a *decision tree* or other functional forms. As this need not be the *real* function we may call it *assumed model* $\hat f$   For example a linear model $\hat f(X_1, \dots, X_m) = \beta_0 + \beta_1 X_1 + \dots + \beta_m X_m + \varepsilon$. Now, the model has specified parameters which values are unknown. 
+:::
+
+## More specific: Fitted model {.smaller}
+
+::: {.incremental}
+3. Fitted model: When we have a data set with values for $Y, X_1, \dots, X_m$ we can fit values for the parameters $\hat\beta_0, \dots, \hat\beta_m$ to the data. This is the *fitted model* $\hat f$. This is called parameter estimation: We estimate $\hat\beta_0, \dots, \hat\beta_m$ with the hope that they match the *real* values $\beta_0, \dots, \beta_m$ and that the linear model $\hat f$ matches the *real* function $f$. 
+4. Now we could specify further to fit a specific parameterized model with a specific algorithm, and a specific set of hyperparameters, and maybe more ...
+:::
+
+. . . 
+
+Sometimes model means only a certain aspect of all these, for example the *formula* like `sex ~ bill_length_mm + bill_depth_mm + flipper_length_mm + body_mass_g + species + island`
+
+. . .
+
+[Take away:]{.text-green} "Model" can mean things with very different granularity. That is OK because they are all related and all fit the definition of being a **simplified representation of reality**. 
+
+[**Be prepared to be specific about what you mean by "model".**]{.text-green}
+
+
+# Bootstrapping to Quantify Uncertainty
+
+Thereby we treat common concepts: Resampling, Standard Error, Confidence Interval, p-Value
+
+## Purpose: Quantify uncertainty
+
+- **Uncertainty** is a central concern in [**inferential data analysis**]{.red}. 
+- We want to **estimate** a **parameter** of a [**population**]{.red} from a [**sample**]{.red}.
+
+. . .
+
+Central inferential assumption: 
+
+- Our data is a **random sample** from the **population** we are interested in. 
+    - No **selection biases**.
+
+Examples:
+
+- We want to know **average height** of **all people** but we only have a sample of people. 
+- We want know the **mean estimate** of all possible participants of the ox meat weigh guessing competition from the **sample ballots** of participants we have.
+- We want to learn something about penguins from the data of the penguins in `palmerpenguins::penguins`
+
+## Practical example: Galton's Data
+
+Competition: Guess the weight of the meat of an Ox? (Galton, 1907)
+
+*What is the mean of all possible participants $\mu$?* 
+
+. . . 
+
+```{r}
+#| echo: true
+#| fig-height: 2
+galton <- read_csv("galton.csv")
+galton |> ggplot(aes(Estimate)) + geom_histogram(binwidth = 5)
+```
+
+The (arithmetic) mean of the `r nrow(galton)` estimates is $\hat\mu =$ `r round(mean(galton$Estimate), digits = 2)`. 
+
+*How sure can we be that $\hat\mu$ is close to $\mu$ and how can we quantify?*^[We already assume that we have an unbiased sample of all possible participants!]
+
+## Practical example: Palmer Penguins
+
+A linear model for body mass of penguins: $y_i = \beta_0 + \beta_1 x_i + \dots + \beta_m x_m  + \varepsilon_i$.
+
+. . .
+
+```{r}
+#| echo: true
+peng_workflow <- workflow() |>
+  add_recipe(recipe(body_mass_g ~ ., data = penguins) |> step_rm(year)) |>
+  add_model(linear_reg() |> set_engine("lm"))
+peng_fit <- peng_workflow |> fit(data = penguins)
+peng_fit |> tidy() |> mutate_if(is.numeric, round, 7)
+```
+
+. . . 
+
+The column `estimate` shows the coefficients $\hat\beta_0, \hat\beta_1, \dots, \hat\beta_m$ of the linear model for the variables named in `term`
+
+*How sure can we be that the $\hat\beta$'s are close to the $\beta$'s we are interested in?*^[We already assume that we have an unbiased sample of all penguins!]
+
+## Bootstrapping^[The name comes from the saying "pull oneself up by one's bootstrap". It refers to the somehow *magical* idea that we can use our small sample to *mimic* the whole population.] idea
+
+1. Take a **bootstrap sample**: a random sample taken with replacement from the original sample with the same size. 
+2. Calculate the *statistics* for the bootstrap sample. 
+3. Repeat steps 1. and 2. many times to create a **bootstrap distribution** - a distribution of bootstrap statistics
+4. Use the bootstrap distribution to quantify the uncertainty. 
+
+What is the statistic in the Galton example? [The mean]{.fragment}   
+What are the statistics in the penguins example? [The coefficients]{.fragment}
+
+## Bootstrapping in practice
+
+- You can do the bootstrapping procedure in various ways (including programming in base R or python). 
+- We will use convenient functions from `rsample` form the `tidymodels` packages.
+
+## Resamplings: Galton's Data
+
+:::: {.columns}
+
+::: {.column width='35%'}
+The function `sample` selects `size` random elements from a vector `x` with or without `replace`. 
+
+```{r}
+#| echo: true
+set.seed(224)
+sample(galton$Estimate, size = 3, replace = TRUE)
+sample(galton$Estimate, size = 3, replace = TRUE)
+```
+
+For tibbles we can use `slice_sample`.
+
+```{r}
+#| echo: true
+galton |> slice_sample(n = 3, replace = TRUE)
+```
+:::
+
+::: {.column width='35%'}
+::: {.fragment}
+A **bootstrap sample** is with replace and of the same size as the original sample: 
+
+```{r}
+#| echo: true
+nrow(galton)
+galton |> slice_sample(n = 787, replace = TRUE)
+```
+:::
+:::
+
+::: {.column width='30%'}
+::: {.fragment}
+Compute some `mean`s of bootstrapping samples manually:
+
+```{r}
+#| echo: true
+galton |> slice_sample(n = 787, replace = TRUE) |> summarize(mean(Estimate))
+galton |> slice_sample(n = 787, replace = TRUE) |> summarize(mean(Estimate))
+galton |> slice_sample(n = 787, replace = TRUE) |> summarize(mean(Estimate))
+```
+:::
+:::
+
+::::
+
+## Bootstrap set: Galton's Data
+
+The function `bootstraps` from `rsample` does this type of bootstrapping for us. 
+
+:::: {.columns}
+
+::: {.column width='50%'}
+1,000 resamples:
+
+```{r}
+#| echo: true
+boots_galton <- galton |> bootstraps(times = 1000)
+boots_galton |> head(5)
+```
+
+The column `splits` contains split objects. 
+
+```{r}
+#| echo: true
+boots_galton$splits[[1]]
+```
+:::
+
+::: {.column width='50%'}
+::: {.fragment}
+From each split we can extract the bootstrapped resample with `analysis`. 
+```{r}
+#| echo: true
+
+boots_galton$splits[[1]] |> analysis()
+```
+
+Note: An `assessment` set contains the observations not selected randomly in the resample. We ignore it here.
+:::
+:::
+
+::::
+
+## Bootstrap distribution: Galton's Data
+
+:::: {.columns}
+
+::: {.column width='50%'}
+We iterate with a `map` function^[Here we use `map_dbl` which iterates over the list of splits and reports the values as a vector of doubles (numbers), the default of `map` would be to report also a list.] over the splits and extract the analysis set and calculate the mean. 
+
+```{r}
+#| echo: true
+
+boots_galton_mean <- boots_galton |>
+  mutate(
+    mean = map_dbl(splits, \(x) analysis(x)$Estimate |> mean())
+  )
+boots_galton_mean |> head(5)
+```
+:::
+
+::: {.column width='50%'}
+::: {.fragment}
+Plot the bootstrap distribution of the mean. 
+
+```{r}
+#| echo: true
+#| fig.height: 2
+boots_galton_mean |>
+  ggplot(aes(x = mean)) +
+  geom_histogram() +
+  theme_minimal(base_size = 24)
+```
+:::
+
+::: {.fragment}
+Compare distribution of estimates
+```{r}
+#| echo: true
+#| fig.height: 2
+galton |>
+  ggplot(aes(Estimate)) +
+  geom_histogram(binwidth = 5) +
+  theme_minimal(base_size = 24)
+```
+:::
+:::
+
+::::
+
+## Quantify uncertainty? Standard error
+
+Compute the standard deviation of the bootstrap distribution. 
+
+```{r}
+#| echo: true
+sd(boots_galton_mean$mean)
+```
+
+. . . 
+
+The standard deviation of the bootstrap distribution is called the **standard error** of the statistic.
+
+[**Do not confuse standard error (of a statistic) and standard deviation (of a variable).**]{.text-red}
+
+The **standard error of the mean** can also be estimated directly from the original sample $x$ as $\frac{\text{sd}(x)}{\sqrt{n}}$ where $n$ is the sample size. 
+
+```{r}
+#| echo: true
+sd(galton$Estimate) / sqrt(nrow(galton))
+```
+
+. . . 
+
+[**Insight**:]{.text-green} The standard error decreases with sample size! However, it decreases only with the square root of the sample size.
+
+[**Question**:]{.text-green} You want to shrink the standard error by half. How much larger does the sample size need to be? [4 times]{.fragment}
+
+## Confidence interval
+
+Another way to quantify uncertainty is to compute a **confidence interval** (CI) for a certain **confidence level**:   
+The true value of the statistic is expected to lie with the CI with certain probability (the confidence level).
+
+. . .
+
+:::: {.columns}
+
+::: {.column width='30%'}
+Compute the 95% confidence interval of the bootstrap distribution with `quantile`-functions:
+
+```{r}
+#| echo: true
+boots_galton_mean |>
+  summarize(
+    lower = quantile(mean, 0.025),
+    upper = quantile(mean, 0.975)
+  )
+```
+:::
+
+::: {.column width='60%'}
+::: {.fragment}
+```{r}
+#| echo: true
+#| code-fold: true
+boots_galton_mean |>
+  ggplot(aes(x = mean)) +
+  geom_histogram() +
+  geom_vline(
+    xintercept = quantile(boots_galton_mean$mean, 0.025),
+    color = "red"
+  ) +
+  geom_vline(
+    xintercept = quantile(boots_galton_mean$mean, 0.975),
+    color = "red"
+  ) +
+  annotate(
+    "text",
+    x = 1197,
+    y = 10,
+    label = "95% of estimates",
+    color = "white",
+    size = unit(12, "pt")
+  ) +
+  theme_minimal(base_size = 24)
+```
+:::
+:::
+
+::::
+
+## Confidence Interval: Meaning
+
+```{r}
+#| echo: true
+boots_galton_mean |>
+  summarize(
+    lower = quantile(mean, 0.025),
+    upper = quantile(mean, 0.975)
+  )
+```
+
+What is the correct interpretation? 
+
+1. 95% of the estimates in this sample lie between 1191 and 1202.
+2. We are 95% confident that the mean estimate of all potential participants is between 1191 and 1202.
+3. We are 95% confident that the mean estimate of this sample is between 1191 and 1202.
+
+. . . 
+
+Correct: 2.  
+1. The confidence is about a statistic (here, population mean) not about sample values!  
+3. We know the mean of the sample precisely!   
+The confidence interval assesses where 95% of the values are when we sample anew.   
+
+## Certainty in Confidence Intervals
+
+- Can't we increase the confidence level to 99% to get a more precise estimate with a more narrow confidence interval?
+
+. . . 
+
+```{r}
+#| echo: true
+boots_galton_mean |>
+  summarize(
+    lower = quantile(mean, 0.005),
+    upper = quantile(mean, 0.995)
+  )
+```
+
+[No, it is the other way round:]{.text-red} The smaller and more precise the confidence interval, the lower must the confidence level be.
+
+
+## Bootstrap linear model coefficients  
+
+```{r}
+#| echo: true
+peng_workflow <- workflow() |>
+  add_recipe(recipe(body_mass_g ~ ., data = penguins) |> step_rm(year)) |>
+  add_model(linear_reg() |> set_engine("lm"))
+peng_fit <- peng_workflow |> fit(data = penguins)
+peng_fit |> tidy() |> mutate_if(is.numeric, round, 7)
+```
+
+. . .
+
+Let us now bootstrap whole models instead of just mean values!
+
+```{r}
+#| echo: true
+
+# A function to fit a model to a bootstrap sample and tidy the coefficients
+fit_split <- function(split) {
+  peng_workflow |> fit(data = analysis(split)) |> tidy()
+}
+# Make 1000 bootstrap samples and fit a model to each
+boots_peng <- bootstraps(penguins, times = 1000) |>
+  mutate(coefs = map(splits, fit_split))
+```
+
+## Bootstrap data frame {.scrollable}
+
+Now we have a column `coefs` with a list of data frames, each containing the fitted coefficients.  
+
+```{r}
+#| echo: true
+boots_peng
+```
+
+We can `unnest` the list column to make a much longer but unnested data frame:
+
+```{r}
+#| echo: true
+boots_peng |> unnest(coefs)
+```
+
+## Some coefficient distributions
+
+```{r}
+#| echo: true
+#| code-fold: true
+#| fig.width: 18
+g1 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "islandDream") |>
+  ggplot(aes(x = estimate)) +
+  geom_histogram() +
+  xlab("coefficients islandDream") +
+  geom_vline(xintercept = 0, color = "gray") +
+  theme_minimal(base_size = 24)
+g2 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "bill_length_mm") |>
+  ggplot(aes(x = estimate)) +
+  geom_histogram() +
+  xlab("coefficients bill_length_mm") +
+  geom_vline(xintercept = 0, color = "gray") +
+  theme_minimal(base_size = 24)
+g3 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "flipper_length_mm") |>
+  ggplot(aes(x = estimate)) +
+  geom_histogram() +
+  xlab("coefficients flipper_length_mm") +
+  geom_vline(xintercept = 0, color = "gray") +
+  theme_minimal(base_size = 24)
+g1 + g2 + g3
+```
+
+- We could derive *bootstrapped p-values* from these distributions.
+
+
+## computed p-values from each fit
+
+- Each bootstrap fit also delivers computed p-values for each coefficient.^[These are computed based on theoretical assumptions with the help of t-tests and t-distributions.]
+
+```{r}
+#| echo: true
+#| code-fold: true
+#| fig.width: 18
+#| fig.height: 4
+g1 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "islandDream") |>
+  ggplot(aes(x = p.value)) +
+  geom_histogram() +
+  xlab("coefficients islandDream") +
+  theme_minimal(base_size = 24)
+g2 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "bill_length_mm") |>
+  ggplot(aes(x = p.value)) +
+  geom_histogram() +
+  xlab("coefficients bill_length_mm") +
+  theme_minimal(base_size = 24)
+g3 <- boots_peng |>
+  unnest(coefs) |>
+  filter(term == "flipper_length_mm") |>
+  ggplot(aes(x = p.value)) +
+  geom_histogram() +
+  xlab("coefficients flipper_length_mm") +
+  theme_minimal(base_size = 24)
+g1 + g2 + g3
+```
+
+- computed p-values in resamples vary widely (see `islandDream`) when *bootstrapped p-values* show insignificance.
+
+
+
+# Bias, Variance, MSE, and Crowd Wisdom
+
+## Galton's data
+
+*What is the weight of the meat of this ox?*
+
+```{r}
+#| echo: true
+#| fig-height: 2.5
+galton |>
+  ggplot(aes(Estimate)) +
+  geom_histogram(binwidth = 5) +
+  geom_vline(xintercept = 1198, color = "green") +
+  geom_vline(xintercept = mean(galton$Estimate), color = "red")
+```
+
+`r nrow(galton)` estimates, [true value]{style="color:green;"} 1198, [mean]{style="color:red;"} `r round(mean((galton$Estimate)), digits=1)`
+
+::: aside
+We focus on the arithmetic mean as aggregation function for the wisdom of the crowd here. 
+:::
+
+
+## RMSE Galton's data
+
+Describe the estimation game as a predictive model:
+
+- All *estimates* are made to predict the same value: the truth. 
+  - In contrast to the regression model, the estimate come from people and not from a regression formula.
+- The *truth* is the same for all.
+  - In contrast to the regression model, the truth is one value and not a value for each prediction
+
+```{r}
+#| echo: true
+rmse_galton <- galton |>
+  mutate(true_value = 1198) |>
+  rmse(truth = true_value, Estimate)
+rmse_galton
+```
+
+<!-- ## Regression vs. crowd estimation -->
+
+<!-- The linear regression and the crowd estimation problems are similar but not identical! -->
+
+<!-- |Variable      | Linear Regression Model                       | Crowd estimation -->
+<!-- |--------------|-----------------------------------------------|-------------------------------------------- -->
+<!-- | $y_i$        | Data point of response variable               | True value, uniform for all estimators $y_i = y$ -->
+<!-- | $\hat{y}_i$  | Predicted value $\hat{y}_i=b_0+b_1+x_1+\dots$ | Estimate of one estimator -->
+<!-- | $\bar{y}$    | Mean of response variable                     | Mean of estimates  -->
+
+
+## MSE, Variance, and Bias of estimates
+
+In a crowd estimation, $n$ estimators delivered the estimates $\hat{y}_1,\dots,\hat{y}_n$. 
+Let us look at the following measures
+
+- $\bar{y} = \frac{1}{n}\sum_{i = 1}^n \hat{y}_i$ is the mean estimate, it is the aggregated estimate of the crowd
+
+- $\text{MSE} = \text{RMSE}^2 = \frac{1}{n}\sum_{i = 1}^n (\text{truth} - \hat{y}_i)^2$
+  
+- $\text{Variance} = \frac{1}{n}\sum_{i = 1}^n (\hat{y}_i - \bar{y})^2$ 
+
+- $\text{Bias-squared} = (\bar{y} - \text{truth})^2$ which is the square difference between truth and mean estimate. 
+
+There is a mathematical relation (a math exercise to check):
+
+$$\text{MSE} = \text{Bias-squared} + \text{Variance}$$
+
+## Testing for Galton's data
+
+$$\text{MSE} = \text{Bias-squared} + \text{Variance}$$
+
+```{r}
+#| echo: true
+MSE <- (rmse_galton$.estimate)^2
+MSE
+Variance <- var(galton$Estimate) * (nrow(galton) - 1) / nrow(galton)
+# Note, we had to correct for the divisor (n-1) in the classical statistical definition
+# to get the sample variance instead of the estimate for the population variance
+Variance
+Bias_squared <- (mean(galton$Estimate) - 1198)^2
+Bias_squared
+
+Bias_squared + Variance
+```
+
+::: aside
+Such nice mathematical properties are probably one reason why these squared measures are so popular. 
+:::
+
+
+## The diversity prediction theorem^[Notion from: Page, S. E. (2007). The Difference: How the Power of Diversity Creates Better Groups, Firms, Schools, and Societies. Princeton University Press.]
+
+- *MSE* is a measure for the average **individuals error**
+- *Bias-squared* is a measure for the **collective error**
+- *Variance* is a measure for the **diversity** of estimates around the mean estimate
+
+The mathematical relation $$\text{MSE} = \text{Bias-squared} + \text{Variance}$$ can be formulated as 
+
+**Collective error = Individual error - Diversity**
+
+Interpretation: *The higher the diversity the lower the collective error!*
+
+
+## Why is this message a bit suggestive?
+
+The mathematical relation $$\text{MSE} = \text{Bias-squared} + \text{Variance}$$ can be formulated as 
+
+**Collective error = Individual error - Diversity**
+
+Interpretation: *The higher the diversity the lower the collective error!*
+
+. . . 
+
+- $\text{MSE}$ and $\text{Variance}$ are not independent! 
+- Activities to increase diversity (Variance) typically also increase the average individual error (MSE).
+- For example, if we just add more random estimates with same mean but wild variance to our sample we increase both and do not gain any decrease of the collective error.
+
+
+## Accuracy for numerical estimate
+
+- For binary classifiers **accuracy** has a simple definition: Fraction of correct classifications. 
+  - It can be further informed by other more specific measures taken from the confusion matrix (sensitivity, specificity)
+
+How about numerical estimators?   
+For example outcomes of estimation games, or linear regression models? 
+
+. . .
+
+- Accuracy is for example measured by (R)MSE
+- $\text{MSE} = \text{Bias-squared} + \text{Variance}$ shows us that we can make a  
+**bias-variance decomposition**
+- That means some part of the error is a systematic (the bias) and another part due to random variation (the variance).
+
+
+## 2-d Accuracy: Trueness and Precision
+
+According to ISO 5725-1 Standard: *Accuracy (trueness and precision) of measurement methods and results - Part 1: General principles and definitions.* there are two dimension of accuracy of numerical measurement. 
+
+![](https://upload.wikimedia.org/wikipedia/commons/9/92/Accuracy_%28trueness_and_precision%29.svg) ![](img/accuracy_trueness_precision.png){height="300px"}
+
+
+
+## What is a wise crowd?
+
+Assume the dots are estimates. **Which is a wise crowd?**
+
+![](img/accuracy_trueness_precision.png){height="300px"}
+
+. . . 
+
+- Of course, high trueness and high precision! But, ...
+- Focusing on the **crowd** being wise instead of its **individuals**: High trueness, low precision. 
+
+## Summary Crowd Wisdom
+
+- The **wisdom of the crowd** relies on aggregating diverse estimates.
+- More generally as these simple guessing games, **crowd wisdom** is this idea:   
+  *Many problems can be solved better by aggregating the answers of many individuals than by relying on a single expert.*
+- The **random forest** method of statistical learning is built on this idea:    
+  *Instead of relying on on heavyily fine tuned decision tree, we create a forrest of many partly randomly generated trees and aggregate their predictions.*
+  - It turns out that such forest typically produce predictions that *generalize* better to new data. 
+- The **bias-variance decomposition** helps to understand different sources of errors. It is used to understand error in predicion models (not shown here). 
+  - In an underfitted model, the error stems mostly from variance
+  - In an overfitted model, the error stems mostly from bias (in the training data)
+
+
+
+
+# Hypothesis testing
+Large part of the content adapted from <http://datasciencebox.org>.
+
+## Inference in statistics
+
+- **Inference** is the process of using data to make generalizations about a larger population.
+- Two main types of statistical inference: **Estimation** and **Hypothesis testing**.
+  - **Estimation:** Estimate a population parameter based on a sample statistic. Example: Estimate the average height of all students at CU based on a sample of 50 students.
+    - We can quantify the uncertainty of our estimate using **confidence intervals**.
+    - We can use **bootstrapping** to create confidence intervals.
+  - [**Hypothesis testing:**]{.red} Test a claim about a population parameter using sample data. Examples:
+    - Test if a new teaching method improves student performance compared to the traditional method.
+    - Test if a new drug is more effective than a placebo in treating a disease.
+
+
+## Example: Organ donors
+
+::: {.columns}
+::: {.column width='60%'}
+**Background:** 
+
+- Liver donors may seek help of "medical consultants" assisting in all aspects around the surgery to reduce the possibility of complications. 
+- Patients might choose a consultant based on the historical complication rate of the consultant's clients. 
+
+**Case:** A consultant advertises:  
+
+- The average complication rate for liver donor surgeries in the US is 10%, but her clients have only had 3 complications in the 62 liver donor surgeries. So, she has just 4.8% complications!
+
+:::
+::: {.column width='40%' .fragment}
+[**Is this evidence for a better track record?**]{.red}
+
+Let us create the data frame for the consultant's patients: 
+
+```{r}
+#| echo: true
+organ_donor <- tibble(
+  outcome = c(rep("complication", 3), rep("no complication", 59))
+)
+organ_donor |> count(outcome)
+```
+
+:::
+::: 
+
+
+
+## Formalizing: Parameter vs. statistic
+
+- A **parameter** for a hypothesis test is the "true" value of interest. 
+- We *estimate* the parameter using a **sample statistic**, here a so called **point estimate** (just one number).
+
+[**Parameter:**]{.red} $q$ true rate of complication: 10% complication rate in US  
+[**Statistic:**]{.red} $\hat{q}$ rate of complication in the sample: $\frac{3}{62}$ = `r 100*round(3/62, 3)`% (point estimate)
+
+::: {.incremental}
+- The consultant claims that her clients have a lower complication rate than the US average [**because**]{.red} of here competence. This is a causal claim. Can we assess it with these data? [No. The data is observational.]{.fragement}
+For example, maybe patients who can afford a medical consultant can afford better medical care, which can also lead to a lower complication rate.
+- What could be a randomized controlled trial (RCT, gold standard for causal analysis)?
+- But we can ask [**Could the low complication rate $\hat{q} = 4.8\%$ be due to chance?**]{.green}
+:::
+
+
+## Formalizing: Hypothesis testing
+
+- [**Null hypothesis $H_0$:**]{.green} "There is nothing going on"   
+Here: The complication rate for this consultant is no different than the US average of 10%. The 3 out of 62 complications is just due to chance. 
+
+- [**Alternative hypothesis $H_1$:**]{.green} "There is something going on"  
+The complication rate for this consultant is **lower** than the US average of 10%.
+
+. . . 
+
+Idea: [**Understand hypothesis testing as a court trial**]{.red}
+
+1. Formulate $H_0$: Defendant is innocent
+2. Formulate $H_A$: Defendant is guilty
+3. **Present the evidence:** Collect data
+4. **Judge the evidence:** "Could these data plausibly have happened by chance if the null hypothesis were true?"   
+  Yes: **Fail to reject $H_0$**; No: **Reject $H_0$**
+
+
+## Simulating the null distribution
+
+We want to simulate several outcomes of 62 patients where the probability of complication for each patient is 0.10.
+(Null hypothesis $H_0: q = 0.10$.) 
+
+These several outcomes are called the [**null distribution**]{.green}.
+
+. . . 
+
+**Think abstract about simulating complication with probabilty 0.1 using a bag of chips:**
+
+- How many chips? [For example 10 which makes 10% choices possible]{.fragment .red}
+- How many colors? [2]{.fragment .red}
+- What should colors represent? ["complication", "no complication"]{.fragment .red}
+- How many draws?  [62 as the data]{.fragment .red}
+- With replacement or without replacement? [With replacement]{.fragment .red}
+
+
+## Simulation!
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sim1 <- sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE)
+sim1
+sum(sim1 == "complication") / 62
+```
+
+Oh OK, this was exactly the consultant's rate. Maybe it was a rare event? Let us repeat it. 
+
+## More simulation! {.scrollable}
+
+```{r}
+#| echo: true
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+. . .
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+. . .
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+. . .
+
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+```{r}
+#| echo: true
+outcomes <- c("complication", "no complication")
+sum(
+  sample(outcomes, size = 62, prob = c(0.1, 0.9), replace = TRUE) ==
+    "complication"
+) /
+  62
+```
+
+
+
+## Automating with `tidymodels`
+
+```{r}
+#| echo: true
+#| output-location: column
+null_dist <- organ_donor |>
+  specify(response = outcome, success = "complication") |>
+  hypothesize(
+    null = "point", # It is about a point estimate
+    p = c("complication" = 0.10, "no complication" = 0.90)
+  ) |>
+  generate(reps = 100, type = "draw") |>
+  calculate(stat = "prop")
+null_dist
+```
+
+This creates a sample of 100 from the null distribution. Each row is one simulated outcome of 62 patients with a complication rate under the null hypothesis of 10%.
+
+
+## Visualizing the null distribution
+
+```{r}
+#| fig-height: 3
+#| echo: true
+#| code-fold: true
+organ_donor <- tibble(
+  outcome = c(rep("complication", 3), rep("no complication", 59))
+)
+null_dist <- organ_donor |>
+  specify(response = outcome, success = "complication") |>
+  hypothesize(
+    null = "point", # It is about a point estimate
+    p = c("complication" = 0.10, "no complication" = 0.90)
+  ) |>
+  generate(reps = 100, type = "draw") |>
+  calculate(stat = "prop")
+ggplot(data = null_dist, mapping = aes(x = stat)) +
+  geom_bar(width = 0.005) +
+  labs(title = "Null distribution")
+```
+
+
+## p-value
+
+Hypothesis testing procedure:
+
+- Start with a null hypothesis, $H_0$, that represents the status quo
+- Set an alternative hypothesis, $H_A$, that represents the research question, i.e. what we are testing for
+- Conduct a hypothesis test under the assumption that the null hypothesis is true and calculate a **p-value**.
+
+. . . 
+
+**Definition p-value:**   
+*Probability of observed or more extreme outcome given that the null hypothesis is true.*
+
+## p-value visualized
+
+How often was the simulated sample proportion at least as extreme as the observed sample proportion?*^[This a one-sided hypothesis test because we are looking for lower rates not also higher rates. We do one-sided test if we know the direction of interest, here "low" and "lower" rates.]
+
+```{r}
+#| echo: true
+#| output-location: column
+#| fig-height: 4
+ggplot(data = null_dist, mapping = aes(x = stat)) +
+  geom_bar(width = 0.005) +
+  labs(title = "Null distribution with observed value") +
+  geom_vline(xintercept = 3 / 62, color = "red") +
+  theme_minimal(base_size = 24)
+```
+
+. . .
+
+```{r}
+#| echo: true
+#| output-location: column
+null_dist |>
+  summarise(p_value = sum(stat <= 3 / 62) / n())
+```
+
+This is the fraction of simulations where complications was equal or below `r 3/62`. 
+
+
+## Significance level 
+
+:::{.incremental}
+- A **significance level** $\alpha$ is a threshold we make up to make our judgment about the plausibility of the null hypothesis being true given the observed data. 
+- We often use $\alpha = 0.05 = 5\%$ as the cutoff for whether the p-value is low enough that the data are unlikely to have come from the null model. 
+- If p-value < $\alpha$, reject $H_0$ in favor of $H_A$: The data provide convincing evidence for the alternative hypothesis.
+- If p-value > $\alpha$, fail to reject $H_0$ in favor of $H_A$: The data do not provide convincing evidence for the alternative hypothesis.
+:::
+
+. . . 
+
+**What is the conclusion of the hypothesis test?**
+
+- Since the p-value `r mean(null_dist$stat <= 3 / 62)` is greater than the significance level 0.05, we fail to reject the null hypothesis. 
+- This data does not provide convincing evidence that this consultant incurs a lower complication rate than the 10% overall US complication rate.
+
+## 100 simulations are not sufficient!
+
+Simulate 15,000 times to get an accurate distribution.
+
+```{r}
+#| echo: true
+#| output-location: column
+null_dist <- organ_donor |>
+  specify(response = outcome, success = "complication") |>
+  hypothesize(
+    null = "point",
+    p = c("complication" = 0.10, "no complication" = 0.90)
+  ) |>
+  generate(reps = 15000, type = "simulate") |>
+  calculate(stat = "prop")
+ggplot(data = null_dist, mapping = aes(x = stat)) +
+  geom_bar(width = 0.005) +
+  geom_vline(xintercept = 3 / 62, color = "red") +
+  theme_minimal(base_size = 24)
+```
+
+. . . 
+
+```{r}
+#| echo: true
+#| output-location: column
+null_dist |>
+  filter(stat <= 3 / 62) |>
+  summarise(p_value = n() / nrow(null_dist))
+```
+
+This is a more robust p-value from simulation.
+
+## p-value in model outputs
+
+Model output for a linear model with palmer penguins.
+
+```{r}
+#| echo: true
+#| output-location: column
+linear_reg() |>
+  set_engine("lm") |>
+  fit(bill_length_mm ~ bill_depth_mm, data = penguins) |>
+  tidy()
+```
+
+Model output for a logistic regression model with email from [openintro](https://www.openintro.org/data/index.php?data=email)
+
+```{r}
+#| echo: true
+#| output-location: column
+logistic_reg() |>
+  set_engine("glm") |>
+  fit(spam ~ from + cc, data = email, family = "binomial") |>
+  tidy()
+```
+
+What do the p-values mean? What is the null hypothesis?
+
+. . .
+
+**Null-Hypothesis:** There is no relationship between the predictor variable and the response variable, that means that the coefficient is equal to zero. 
+
+**Smaller p-value** $\to$ more evidence for rejecting the hypothesis that there is no effect. 
+
+## xkcd on p-values
+
+::: {.columns}
+
+::: {.column width='60%'}
+[![](https://imgs.xkcd.com/comics/p_values_2x.png){height="500px"}](https://xkcd.com/1478/)
+[![](https://imgs.xkcd.com/comics/significant.png){height="500px"}](https://xkcd.com/882/)
+:::
+
+::: {.column width='40%'}
+:::{.fragment}
+- Significance levels are fairly arbitrary. Sometimes they are used (wrongly) as definitive judgments
+- They can even be used to do *p-hacking*: Searching for "significant" effects in observational data
+- In parts of science it has become a "gamed" performance metric.
+- The p-value says nothing about effect size!
+:::
+:::
+
+:::
+
+## p-value misinterpretation
+
+p-values do not measure^[From the American Statistical Association (ASA) 2016]
+
+::: {.incremental}
+- the probability that the studied hypothesis is true
+- the probability that the data were produced by random chance alone
+- the size of an effect
+- the "importance of a result" or "evidence regarding a model or hypothesis" (it is only against the null hypothesis).
+:::
+
+. . .
+
+Correct:   
+*The p-value is the probability of obtaining test results at least as extreme as the result actually observed, under the assumption that the null hypothesis is correct.*
+
+p-values and significance tests, when properly applied and interpreted, increase the rigor of the conclusions drawn from data.^[From the American Statistical Association (ASA) 2019]
+
+
+# Cross-Validation to Improve Prediction
+
+- Also in prediction we have uncertainty! 
+- We can address it with cross-validation, which should use when we tune hyperparameters
+- We learn, that more trees are better than one in a random forrest
+
+## How reliable are performance metrics? {.smaller}
+
+- Model performance changes with the random selection of the training data. How can we then reliably compare models?
+
+. . .
+
+A solution: [**Cross-validation**]{.green}
+
+. . .
+
+More specifically, [**$v$-fold cross-validation**]{.green}:
+
+- Shuffle your data and make a partition with $v$ parts
+  - Recall from set theory: A **partition** is a division of a set into mutually disjoint parts which union covers the whole set. 
+    - Here a partition of the the set of all rows in a data frame.
+- Use 1 part for validation, and the remaining $v-1$ parts for training
+- Repeat $v$ times
+
+## Cross-validation
+
+![](img/cross-validation.png)
+
+
+## Decision Tree
+
+```{r}
+#| echo: true
+#| output-location: column
+
+set.seed(12345) # Test with other seeds to see how the Train-Test-Split changes results!
+# 1. Train-Test-Split
+peng_split <- initial_split(na.omit(penguins), prop = 0.8, strata = sex)
+peng_train <- training(peng_split)
+peng_test <- testing(peng_split)
+set.seed(NULL) # Reset random. See that the decision tree algorithm is deterministic! Test it!
+# 2. Preprocessing-Recipe
+peng_recipe <- recipe(body_mass_g ~ ., data = peng_train) |>
+  step_rm(year)
+# 3. Model
+peng_regtree <- decision_tree() |>
+  set_engine("rpart") |>
+  set_mode("regression")
+# 4. Workflow
+peng_regtree_wf <- workflow() |>
+  add_recipe(peng_recipe) |>
+  add_model(peng_regtree)
+# 5. Fit
+peng_regtree_fit <- peng_regtree_wf |>
+  fit(data = peng_train)
+# 6. Predict with test data
+peng_regtree_pred <- peng_regtree_fit |>
+  augment(peng_test)
+# 7. Evaluate performance
+peng_regtree_pred |>
+  metrics(truth = body_mass_g, estimate = .pred) |>
+  filter(.metric == "rmse")
+```
+
+
+## Cross-validation {.scrollable}
+
+Cross-validation replacing the Train-Test-Split in the workflow:
+
+```{r}
+#| echo: true
+# 1. 5-fold Cross validation
+peng_folds <- vfold_cv(na.omit(penguins), v = 5, strata = sex)
+# 2. Preprocessing-Recipe: Same as before
+# 3. Model: Same as before
+# 4. Workflow: Same as before
+# 5. Fit: We use peng_regtree_wf and use fit_resamples() to fit for all folds
+peng_folds_regtree_fit <- peng_regtree_wf |>
+  fit_resamples(resamples = peng_folds)
+peng_folds_regtree_fit
+# 6./7. (Predict) and evaluate performance for all folds
+peng_folds_regtree_fit |>
+  collect_metrics(summarize = FALSE, type = "wide")
+```
+
+
+::: {.columns}
+::: {.column}
+
+Interpretation:
+
+- Cross-validation shows variation
+- The original fit was worse than average
+
+:::
+::: {.column}
+For comparision: Original split
+
+```{r}
+#| echo: false
+peng_regtree_pred |>
+  metrics(truth = body_mass_g, estimate = .pred) |>
+  filter(.metric == "rmse" | .metric == "rsq")
+```
+
+:::
+:::
+
+
+::: aside
+Besides `vfold_cv()` the only new function are `fit_resamples()` and `collect_metrics()`.
+:::
+
+
+# Tuning Hyperparameters
+
+## Tuning {.scrollable}
+
+```{r}
+#| echo: true
+#| output-location: column
+
+set.seed(1234)
+# 1.a. Train-Test-Split (same as before)
+# 1.b. CREATE CROSS-VALIDATION FOLDS for TRAINING data
+peng_folds <- vfold_cv(peng_train, v = 5, repeats = 5, strata = sex)
+# 2. Preprocessing-Recipe (same)
+# 3. Model WITH TUNING (modified)
+peng_regtree <- decision_tree(
+  cost_complexity = 0,
+  tree_depth = tune(),
+  min_n = 2
+) |>
+  set_engine("rpart") |>
+  set_mode("regression")
+# 4.a. Workflow (same but with new model)
+peng_wf <- workflow() |>
+  add_recipe(peng_recipe) |>
+  add_model(peng_regtree)
+# 4.b. TUNE WITH CROSS-VALIDATION
+peng_tune_results <- peng_wf |>
+  tune_grid(
+    resamples = peng_folds,
+    grid = expand_grid(
+      tree_depth = c(2, 3, 4, 5, 6, 7)
+    ),
+    metrics = metric_set(rmse)
+  )
+# 4.c. EXAMINE TUNING RESULTS
+peng_tune_results |>
+  collect_metrics(summarize = TRUE) |>
+  select(-.config, -.estimator)
+```
+
+`collect_metrics(summarize = TRUE)` averages performance across folds and repeats!   
+In total there are 150 fits (6 parameter combinations $\times$ 5 folds $\times$ 5 repeats). 
+
+Here all fits:
+```{r}
+peng_tune_results |> collect_metrics(summarize = FALSE) |> print(n = 150)
+```
+
+## Tuning visualizations {.scrollable}
+
+Visualization for evalution
+
+```{r}
+peng_tune_results |>
+  collect_metrics(summarize = TRUE) |>
+  ggplot(aes(x = tree_depth, y = mean)) +
+  geom_line() +
+  geom_point()
+```
+
+
+```{r}
+peng_tune_results |>
+  collect_metrics(summarize = FALSE) |>
+  ggplot(aes(x = tree_depth, y = .estimate, color = id, linetype = id2)) +
+  geom_line() +
+  geom_point()
+```
+
+
+## Tuning best parameters {.scrollable}
+
+Selection of best parameters
+```{r}
+#| echo: true
+#| output-location: column
+# 4.e. SEE BEST PARAMETERS AND SELECT BEST
+best_params <- select_best(peng_tune_results, metric = "rmse")
+show_best(peng_tune_results, metric = "rmse") |>
+  select(-.estimator, -.config)
+```
+
+Best parameters: `tree_depth` = `r best_params$tree_depth`
+
+## Fit with tune parameters
+
+```{r}
+#| echo: true
+#| output-location: column
+# 5. Fit: FINALIZE AND FIT WITH BEST PARAMETERS and fit
+peng_regtree_fit <- peng_wf |>
+  finalize_workflow(best_params) |>
+  fit(data = peng_train)
+# 6./7. Predict and Evaluatue with test data (as before)
+peng_regtree_fit |>
+  augment(peng_test) |>
+  metrics(truth = body_mass_g, estimate = .pred)
+```
+
+- Although, best parameters differ from default, performance is the same. 
+- This can happen, especially when the model is simple and the dataset is small.
+
+. . . 
+
+How can we improve the performance with the idea of trees?   
+[**Create several trees and aggregate them in a random forest!**]{.green .fragment}
+
+# Random Forests
+
+*Crowd Wisdom through many decision trees*
+
+## Random forests
+
+![](https://upload.wikimedia.org/wikipedia/commons/4/4e/Random_forest_explain.png)
+
+::: aside
+Source: <https://de.wikipedia.org/wiki/Random_Forest>
+:::
+
+
+## How a random forest is made
+
+- Build many decision trees independently (default: 500 trees), each trained on the full dataset  
+  In each tree do the following at each decision node: 
+    - Randomly select `mtry` features from all available features (e.g., 2 out of 6, rule of thumb: square root of the number of features)
+    - Find the best split only among those randomly selected features.   
+      The randomness in variable selection at each split ensures trees are different from each other, this shall reduce overfitting.
+- Make predictions by 
+  - averaging predictions across all trees (regression) or 
+  - majority vote (classification)
+
+## Random forest regression
+
+```{r}
+#| echo: true
+#| output-location: column
+# 1. Train-Test-Split
+# 2. Preprocessing-Recipe
+# 3. Model
+peng_regforest <- rand_forest() |>
+  set_engine("ranger", importance = "impurity") |>
+  set_mode("regression")
+# 4. Workflow
+peng_regforest_fit <- workflow() |>
+  add_recipe(peng_recipe) |>
+  add_model(peng_regforest) |>
+  # 5. Fit
+  fit(data = peng_train)
+peng_regforest_fit
+```
+
+With `set_engine("ranger", importance = "impurity")` we specify the method of specification for the computation of [**variable importance**]{.green}.  
+
+
+## Random forest regression continued
+
+```{r}
+#| echo: true
+#| output-location: column
+
+# 6./7. Predict and Evaluatue with test data (as before)
+peng_regforest_fit |>
+  augment(peng_test) |>
+  metrics(truth = body_mass_g, estimate = .pred)
+``` 
+
+- Random forest often outperform decision tree and linear models.
+- However, they have no natural visualization and are less interpretable.    
+  They have thousands of parameters with all these trees! 
+
+
+## Variable importance
+
+**Variable importance** identify features that matter for good predicitions. 
+
+```{r}
+#| echo: true
+#| output-location: column
+# 6./7. Predict and Evaluatue with test data (as before)
+# Variable importance
+extract_fit_engine(peng_regforest_fit) |>
+  vip() +
+  theme_minimal(base_size = 18)
+```
+
+- The computation of variable importance is a step of [**post-hoc interpretation**]{.green} of complex models like random forests because it is computed after the model is fitted.
+- In contrast, **pre-processing** happens before fitting the model.
+
+All details about exact definition and different methods to compute variable importance are skipped here. 
+
+## Classification with random forrest
+
+First the spam prediction decision tree 
+```{r}
+#| echo: true
+#| output-location: column
+
+set.seed(12345) # Just to fix the presentation, test without when doing yourself!
+# 1. Train-Test-Split
+email_split <- initial_split(email, prop = 0.7, strata = spam)
+email_train <- training(email_split)
+email_test <- testing(email_split)
+# 2. Preprocessing-Recipe
+email_recipe <- recipe(spam ~ ., data = email) |>
+  step_rm(from, sent_email, viagra) |> # Remove some variables (see former lectures)
+  step_date(time, features = c("dow", "month")) |> # Make day-of-week and month features ...
+  step_rm(time) |> # ... and remove the date-time itself
+  step_zv(all_predictors()) # remove predictors with zero variance
+# 3. Model
+email_classtree <- decision_tree() |>
+  set_engine("rpart") |>
+  set_mode("classification")
+# 4. Workflow
+email_classtree_wf <- workflow() |>
+  add_recipe(email_recipe) |>
+  add_model(email_classtree)
+# 5. Fit
+email_classtree_fit <- email_classtree_wf |>
+  fit(data = email_train)
+# 6./7. Predict with test data and evaluate performance
+class_metrics <- metric_set(accuracy, sensitivity, specificity)
+email_classtree_fit |>
+  augment(email_test) |>
+  class_metrics(truth = spam, estimate = .pred_class, event_level = "second")
+```
+
+## Random forest classification
+
+```{r}
+#| echo: true
+#| output-location: column
+
+# 1. Train-Test-Split
+email_split <- initial_split(na.omit(email), prop = 0.8)
+email_train <- training(email_split)
+email_test <- testing(email_split)
+# 2. Preprocessing-Recipe
+email_recipe <- recipe(spam ~ ., data = email) |>
+  step_rm(from, sent_email, viagra) |> # Remove some variables (see former lectures)
+  step_date(time, features = c("dow", "month")) |> # Make day-of-week and month features ...
+  step_rm(time) |> # ... and remove the date-time itself
+  step_zv(all_predictors()) # remove predictors with zero variance
+# 3. Model
+email_forest <- rand_forest() |>
+  set_engine("ranger", importance = "impurity") |>
+  set_mode("classification")
+# 4. Workflow
+email_forest_fit <- workflow() |>
+  add_recipe(email_recipe) |>
+  add_model(email_forest) |>
+  # 5. Fit
+  fit(data = email_train)
+email_forest_fit # Look at the fit object
+```
+
+## Random forest classification continued
+
+```{r}
+#| echo: true
+#| output-location: column
+# 6./7. Predict with test data and evaluate performance
+email_forest_fit |>
+  augment(email_test) |>
+  class_metrics(truth = spam, estimate = .pred_class, event_level = "second")
+```
+
+In particular specificity (true negative rate) is better than for the decision tree!
+
+. . .
+
+How does prediction work for classification with random forests? How do we aggregate the classification of all the trees in the forrest? (For regression we were averaging.)  
+[**Majority vote across all trees!**]{.green .fragment}
+
+## Variable importance
+
+```{r}
+#| echo: true
+#| output-location: column
+
+# Variable importance
+extract_fit_engine(email_classtree_fit) |>
+  vip() +
+  theme_minimal(base_size = 18)
+```
+
+```{r}
+#| echo: true
+#| output-location: column
+
+# Variable importance
+extract_fit_engine(email_forest_fit) |>
+  vip() +
+  theme_minimal(base_size = 18)
+```
+
+
+
+
+
+## Summary new insights prediction
+
+::: {.incremental}
+- A **decision tree** is *deterministic*. However, results change with different train-test-splits.
+- **Cross-validation** helps to assess model performance more reliably.
+- **Tuning hyperparameters** can improve model performance, but often defaults are good. 
+    - It is all about quantifying when *overfitting* kicks in and *out-of-sample performance* degrades.
+- **Random forests** take the idea of decision trees further by creating many trees and aggregating their predictions. They are not deterministic but *stochastic* even with the same training data.
+- Why are random forrests better than individual trees?
+  - By limiting choices at each split to a random subset of features, we prevent any single strong predictor from dominating all trees, creating a diverse "forest" of models that collectively perform better than any individual tree.
+  - [**The wisdom of crowds in a random forrest of decision trees.**]{.text-green}
+:::
